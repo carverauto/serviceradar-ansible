@@ -323,3 +323,21 @@ Deploy one canary of each operating-system family first. Check the package
 version, service state, and a fresh connected-agent heartbeat before expanding
 to the remaining compatible inventory hosts. Record unenrolled or failed hosts
 explicitly; an AWX job completing does not establish agent connectivity.
+
+## Linux package maintenance
+
+Use `upgrade-linux-packages.yml` in a reviewed AWX job template per inventory.
+Pin the project revision and execution environment, attach a machine credential
+with privilege escalation, enable prompted limit and job type, and disable
+slicing, concurrent jobs, surveys and arbitrary extra variables. Review the
+binding in ServiceRadar. Select exact devices in one inventory and start with
+a single canary in check mode. Check mode can use cached metadata. Inspect the
+operation, run the canary, verify service and cluster health, then proceed in
+small batches. Use separate operations for quorum peers and hypervisors.
+
+The play requires a comma-separated limit of literal inventory hosts. It runs
+serially and stops on errors. Debian-family hosts use APT safe upgrade with
+new dependencies and no removals. Red Hat family hosts require DNF or DNF5
+and the matching Python bindings. Package scripts may restart services.
+Review held updates and schedule required reboots separately. This play does
+not change release channels or reboot hosts.
