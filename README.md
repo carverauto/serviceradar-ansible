@@ -343,10 +343,11 @@ small batches. Use separate operations for quorum peers and hypervisors.
 Use a comma-separated limit of unique inventory host names without spaces,
 such as `web-01,web-02`. The play rejects groups and patterns.
 
-Set an explicit nonblank `ansible_host` on every host, including static entries.
-Verify each address against the reviewed device before launch. The play stops
-before gathering facts if any selected host lacks that address, belongs
-to `address_unresolved` or has `serviceradar_address_source: none`. It runs
+Every selected host, including static entries, must have an explicit
+`ansible_host` set to a nonblank string. Verify each address against the
+reviewed device before launch. Before the first connection, the play checks
+all selected hosts and stops if any fail this requirement, belong to
+`address_unresolved` or have `serviceradar_address_source: none`. It runs
 serially and stops on errors. Debian-family hosts use APT safe upgrade with
 new dependencies and no removals. Red Hat family hosts require DNF or DNF5
 and the matching Python bindings. Package scripts may restart services.

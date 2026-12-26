@@ -67,8 +67,7 @@ unresolved.
 
 ### What the inventory reports
 
-Every host carries the decision as host variables, so neither an operator nor
-a downstream tool has to read the expressions:
+The inventory reports address decisions through these host variables:
 
 | Variable | Meaning |
 | --- | --- |
@@ -91,8 +90,9 @@ For playbooks that accept patterns, exclude the group with
 follow the playbook's host selection rules.
 Without `ansible_host`, Ansible would try to connect to the guest's
 Proxmox display name, so do not treat a host in this group as a reviewed
-connection target. The plugin does not evaluate groups for Proxmox nodes; read
-`serviceradar_address_source` on a node instead.
+connection target. The plugin does not evaluate groups for Proxmox nodes.
+Check the node's `ansible_host` directly because
+`serviceradar_address_source` may also be absent.
 
 ### A QEMU guest needs a working guest agent
 
