@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import subprocess
 
 import yaml
 
@@ -34,6 +35,12 @@ INTEGRATED_WRAPPERS = {
     "remote-access-integrated-absent-verify.yml": ("verify", "absent", "remove"),
     "remote-access-integrated-absent-commit.yml": ("commit", "absent", "remove"),
 }
+
+WINDOWS_EE_VERSION_GUARD = re.compile(
+    r"RUN\s+ansible-galaxy\s+collection\s+list\s+ansible\.windows\s*\|\s*"
+    r"grep\s+(?:-Eq|-qE|-E\s+-q|-q\s+-E)\s+"
+    r"(?:'(?P<single>[^']*)'|\"(?P<double>[^\"]*)\")"
+)
 
 WINDOWS_QGA_REQUIRED_FILES = {
     "install-qemu-guest-agent-windows.yml",
@@ -389,23 +396,65 @@ def check_windows_qga() -> None:
     if present:
         raise AssertionError(f"unsafe Windows QGA task pattern present: {present}")
 
-    galaxy = (ROOT / "galaxy.yml").read_text(encoding="utf-8")
-    requirements = (ROOT / "requirements.yml").read_text(encoding="utf-8")
-    execution_environment = (ROOT / "execution-environment.yml").read_text(
-        encoding="utf-8"
-    )
-    if 'ansible.windows: \">=2.4.0,<3.0.0\"' not in galaxy:
+    galaxy = load_unique_yaml(ROOT / "galaxy.yml")
+    requirements = load_unique_yaml(ROOT / "requirements.yml")
+    execution_environment = load_unique_yaml(ROOT / "execution-environment.yml")
+    if galaxy.get("dependencies", {}).get("ansible.windows") != ">=2.4.0,<3.0.0":
         raise AssertionError("collection must declare the supported ansible.windows range")
-    for value in ("name: ansible.windows", "version: 2.4.0"):
-        if value not in requirements:
-            raise AssertionError(f"exact Windows collection lock missing: {value}")
-    for value in (
-        "quay.io/ansible/awx-ee@sha256:d6fca88c8c26e143b1fc71cc60db3b0ee06c43cc46fd395e902dcec3dbc5af9b",
-        "galaxy: requirements.yml",
-        "ansible\\.windows[[:space:]]+2\\.4\\.0",
+    windows_requirements = [
+        entry
+        for entry in requirements.get("collections", [])
+        if "ansible.windows" in (entry if isinstance(entry, str) else str(entry.get("name", "")))
+    ]
+    if windows_requirements != [
+        {
+            "name": "https://github.com/ansible-collections/ansible.windows.git",
+            "type": "git",
+            "version": "0ca5d920b396387614c70cd8f4fef932e3b50ec7",
+        }
+    ]:
+        raise AssertionError("AWX requires the reviewed ansible.windows 2.4.0 release commit")
+    if execution_environment.get("images", {}).get("base_image", {}).get("name") != (
+        "quay.io/ansible/awx-ee@sha256:d6fca88c8c26e143b1fc71cc60db3b0ee06c43cc46fd395e902dcec3dbc5af9b"
     ):
-        if value not in execution_environment:
-            raise AssertionError(f"Windows AWX execution environment missing: {value}")
+        raise AssertionError("Windows AWX execution environment must use the pinned AWX EE image")
+    if execution_environment.get("dependencies", {}).get("galaxy") != "requirements.yml":
+        raise AssertionError("Windows AWX execution environment must install requirements.yml")
+    final_steps = execution_environment.get("additional_build_steps", {}).get("append_final")
+    guard_patterns = [
+        match.group("single") if match.group("single") is not None else match.group("double")
+        for step in (final_steps if isinstance(final_steps, list) else [])
+        if isinstance(step, str)
+        for match in [WINDOWS_EE_VERSION_GUARD.fullmatch(step.strip())]
+        if match
+    ]
+
+    def guard_accepts(pattern: str, listing: str) -> bool:
+        return subprocess.run(
+            ["grep", "-Eq", "--", pattern],
+            input=listing,
+            text=True,
+            capture_output=True,
+            check=False,
+        ).returncode == 0
+
+    if not any(
+        all(
+            guard_accepts(pattern, listing) == accepted
+            for listing, accepted in (
+                ("ansible.windows 2.4.0\n", True),
+                # ansible-galaxy pads short versions to the width of "Version".
+                ("ansible.windows 2.4.0  \n", True),
+                ("ansible.windows 2.4.1\n", False),
+                ("ansible.windows 2.4.0.post1\n", False),
+                ("ansible.windows 3.0.0\n", False),
+                ("community.windows 2.4.0\n", False),
+                ("", False),
+            )
+        )
+        for pattern in guard_patterns
+    ):
+        raise AssertionError("Windows AWX execution environment needs the ansible.windows 2.4.0 check")
 
     scenario = (ROOT / "molecule/windows_qga_static/converge.yml").read_text(
         encoding="utf-8"

@@ -18,6 +18,9 @@ through a versioned custom credential definition under `awx/credential-types/`.
    upstream 2.0.0 release by full commit ID without querying Ansible Galaxy.
    When updating the pin, verify the upstream release commit and the installed
    collection version, then update the repository validator in the same change.
+   AWX also processes the root `requirements.yml` during the same sync. See the
+   [Windows controller dependency](windows-qemu-guest-agent.md#controller-dependency)
+   for the additional Git access required.
 2. Create the custom credential type from
    `proxmox-api-token-ca/v1/inputs.json` and `injectors.json` without changing
    the fields or injectors. The AWX execution nodes must reach the Proxmox API

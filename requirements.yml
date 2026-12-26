@@ -1,4 +1,6 @@
 ---
 collections:
-  - name: ansible.windows
-    version: 2.4.0
+  # ansible.windows 2.4.0, pinned to the upstream release commit.
+  - name: https://github.com/ansible-collections/ansible.windows.git
+    type: git
+    version: 0ca5d920b396387614c70cd8f4fef932e3b50ec7
