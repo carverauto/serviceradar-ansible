@@ -928,7 +928,7 @@ def check_ci_boundary(workflow_path: Path | None = None) -> None:
         "docker info",
         "--requirements-file molecule/preflight/collections.yml",
         "sudo apparmor_parser -R /etc/apparmor.d/unix-chkpwd",
-        'molecule test -s "${MOLECULE_SCENARIO}"',
+        'molecule --base-config .github/molecule.yml test -s "${MOLECULE_SCENARIO}"',
     }
     missing = sorted(value for value in molecule_required if value not in molecule)
     if missing:

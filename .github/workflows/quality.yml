@@ -68,7 +68,7 @@ jobs:
       - name: Install exact reviewed Ansible collection dependencies
         run: |
           set -euo pipefail
-          .venv/bin/ansible-galaxy collection install \
+          .venv/bin/python .github/install_collections.py \
             --collections-path .collections --requirements-file requirements.yml
       - name: Install exact ShellCheck gate from the Ubuntu 24.04 archive
         run: |
@@ -157,12 +157,12 @@ jobs:
       - name: Install exact reviewed Ansible collection dependencies
         run: |
           set -euo pipefail
-          .venv/bin/ansible-galaxy collection install \
+          .venv/bin/python .github/install_collections.py \
             --collections-path .collections --requirements-file requirements.yml
       - name: Install exact reviewed Molecule Docker driver collections
         run: |
           set -euo pipefail
-          .venv/bin/ansible-galaxy collection install \
+          .venv/bin/python .github/install_collections.py \
             --collections-path .collections \
             --requirements-file molecule/preflight/collections.yml
       - name: Unload the host AppArmor profile that confines the fixtures' PAM helper
@@ -187,5 +187,5 @@ jobs:
           MOLECULE_SCENARIO: ${{ matrix.scenario }}
         run: |
           set -euo pipefail
-          trap 'molecule destroy -s "${MOLECULE_SCENARIO}" >/dev/null 2>&1 || true' EXIT
-          molecule test -s "${MOLECULE_SCENARIO}"
+          trap 'molecule -c .github/molecule.yml destroy -s "${MOLECULE_SCENARIO}" >/dev/null 2>&1 || true' EXIT
+          molecule --base-config .github/molecule.yml test -s "${MOLECULE_SCENARIO}"
