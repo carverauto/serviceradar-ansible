@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import shlex
 
 import yaml
 
@@ -793,6 +794,52 @@ QUALITY_BOUNDARY_STEP = "Assert secretless GitHub-hosted runner boundary"
 PINNED_ACTION = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$")
 
 
+def check_quality_commands(jobs: dict) -> None:
+    """Require standalone Bash commands, allowing strict mode and an EXIT trap."""
+    for name, job in jobs.items():
+        required = {"requirements.yml"}
+        molecule = name == "molecule-systemd-sshd"
+        if molecule:
+            required.add("molecule/preflight/collections.yml")
+        tested = False
+        for step in job["steps"]:
+            if "uses" in step or step.get("shell", "bash") != "bash":
+                continue
+            script = step.get("run", "").replace("\\\n", "")
+            lines = [
+                line for line in script.splitlines()
+                if line.strip() and not line.lstrip().startswith("#")
+            ]
+            if not 1 <= len(lines) <= 3:
+                continue
+            try:
+                commands = [shlex.split(line, comments=True, posix=False) for line in lines]
+            except ValueError:
+                continue
+            if commands[0] == ["set", "-euo", "pipefail"]:
+                commands.pop(0)
+            match commands:
+                case [argv] | [["trap", _, "EXIT"], argv]:
+                    pass
+                case _:
+                    continue
+            if argv[:-1] == [
+                ".venv/bin/python", ".github/install_collections.py",
+                "--collections-path", ".collections", "--requirements-file",
+            ]:
+                required.discard(argv[-1])
+            if molecule and not required and argv == [
+                "molecule", "--base-config", ".github/molecule.yml", "test",
+                "-s", '"${MOLECULE_SCENARIO}"',
+            ]:
+                if step.get("env", {}).get("MOLECULE_SCENARIO") == "${{ matrix.scenario }}":
+                    tested = True
+        if required:
+            raise AssertionError(f"{name} missing collection installs: {sorted(required)}")
+        if molecule and not tested:
+            raise AssertionError("Molecule must test the matrix scenario after collection installs")
+
+
 def check_ci_boundary(workflow_path: Path | None = None) -> None:
     """The gate must run for every pull request on a secretless hosted runner.
 
@@ -908,7 +955,6 @@ def check_ci_boundary(workflow_path: Path | None = None) -> None:
     lint = job_scripts["lint-and-syntax"]
     lint_required = {
         "--require-hashes -r requirements-ci.lock",
-        "--collections-path .collections --requirements-file requirements.yml",
         "shellcheck=0.9.0-1",
         'test "$(shellcheck --version | awk \'/^version:/ {print $2}\')" = "0.9.0"',
         "scripts/check.sh",
@@ -922,13 +968,10 @@ def check_ci_boundary(workflow_path: Path | None = None) -> None:
     molecule = job_scripts["molecule-systemd-sshd"]
     molecule_required = {
         "--require-hashes -r requirements-ci.lock",
-        "--collections-path .collections --requirements-file requirements.yml",
         '"molecule/${MOLECULE_SCENARIO}/molecule.yml"',
         'test "${#platform_images[@]}" -eq 4',
         "docker info",
-        "--requirements-file molecule/preflight/collections.yml",
         "sudo apparmor_parser -R /etc/apparmor.d/unix-chkpwd",
-        'molecule --base-config .github/molecule.yml test -s "${MOLECULE_SCENARIO}"',
     }
     missing = sorted(value for value in molecule_required if value not in molecule)
     if missing:
@@ -938,6 +981,7 @@ def check_ci_boundary(workflow_path: Path | None = None) -> None:
         "matrix": {"scenario": list(MOLECULE_DOCKER_SCENARIOS)},
     }:
         raise AssertionError("Molecule scenario matrix differs from the reviewed set")
+    check_quality_commands(jobs)
 
     # The Docker driver's collections are not part of ansible-core. Without an
     # exact reviewed pin the scenario depends on whatever a runner happens to
