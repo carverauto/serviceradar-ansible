@@ -443,6 +443,8 @@ def check_windows_qga() -> None:
             guard_accepts(pattern, listing) == accepted
             for listing, accepted in (
                 ("ansible.windows 2.4.0\n", True),
+                # ansible-galaxy pads short versions to the width of "Version".
+                ("ansible.windows 2.4.0  \n", True),
                 ("ansible.windows 2.4.1\n", False),
                 ("ansible.windows 2.4.0.post1\n", False),
                 ("ansible.windows 3.0.0\n", False),
