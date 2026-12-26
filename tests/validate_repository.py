@@ -525,10 +525,17 @@ def check_proxmox_inventory() -> None:
     if "validate_certs: false" in inventory:
         raise AssertionError("Proxmox inventory must never disable TLS verification")
 
-    requirements = (ROOT / "collections/requirements.yml").read_text(encoding="utf-8")
-    for value in ("name: community.proxmox", "version: 2.0.0"):
-        if value not in requirements:
-            raise AssertionError(f"pinned Proxmox collection dependency missing: {value}")
+    requirements = load_unique_yaml(ROOT / "collections/requirements.yml")
+    if requirements != {
+        "collections": [
+            {
+                "name": "https://github.com/ansible-collections/community.proxmox.git",
+                "type": "git",
+                "version": "988661033eaba978379f1b47f5324200e262f974",
+            }
+        ]
+    }:
+        raise AssertionError("AWX requires the reviewed community.proxmox 2.0.0 release commit")
 
     inputs = json.loads(
         (
