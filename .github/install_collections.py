@@ -12,7 +12,6 @@ import yaml
 
 # Repository, release commit. The inventory library's repo omits the _v1 suffix.
 RELEASES = {
-    "ansible.windows": ("ansible.windows", "0ca5d920b396387614c70cd8f4fef932e3b50ec7"),
     "community.docker": (
         "community.docker",
         "17c6f4c23060670f3c41752c2da97d476c5b8dba",

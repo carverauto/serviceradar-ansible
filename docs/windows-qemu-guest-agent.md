@@ -37,9 +37,12 @@ end of the channel; step 6 is the end-to-end proof.
 
 ## Controller dependency
 
-The collection declares `ansible.windows >=2.4.0,<3.0.0`; CI pins version
-`2.4.0` in `requirements.yml`. Install the reviewed dependency before running
-source-tree playbooks:
+The collection declares `ansible.windows >=2.4.0,<3.0.0`; the root
+`requirements.yml` pins the upstream 2.4.0 release commit. AWX processes
+this file during project sync, even for Linux-only templates. The sync
+and execution environment build steps need Git and HTTPS access to
+`github.com/ansible-collections/ansible.windows.git`. Install the reviewed
+dependency before running source-tree playbooks:
 
 ```sh
 ansible-galaxy collection install -r requirements.yml -p .collections
