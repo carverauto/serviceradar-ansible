@@ -1,7 +1,6 @@
 # serviceradar-ansible
 
-Public Apache-2.0 automation for ServiceRadar operators. This repository now
-contains six independent content families:
+Public Apache-2.0 automation for ServiceRadar operators. This repository includes
 
 - Transactional Linux SSH user-CA enrollment for ServiceRadar remote access.
 - Trusted QEMU Guest Agent installation for Windows Proxmox/QEMU guests.
@@ -9,6 +8,8 @@ contains six independent content families:
 - CA-verified Proxmox dynamic inventory for cluster-scoped ServiceRadar import.
 - A source-restricted, read-only SNMP agent on Linux hosts for ServiceRadar polling.
 - Existing ServiceRadar agent installation and AWX connectivity playbooks.
+- [Linux package maintenance](#linux-package-maintenance) for Debian and Red Hat
+  family hosts, including Proxmox VE nodes and Linux VMs.
 
 Repository CI is the GitHub Actions workflow
 [`.github/workflows/quality.yml`](.github/workflows/quality.yml). It runs for
@@ -335,8 +336,10 @@ a single canary in check mode. Check mode can use cached metadata. Inspect the
 operation, run the canary, verify service and cluster health, then proceed in
 small batches. Use separate operations for quorum peers and hypervisors.
 
-The play requires a comma-separated limit of literal inventory hosts. Before
-launch, verify that every selected Proxmox guest and node has a resolved
+Use a comma-separated limit of unique inventory host names without spaces,
+such as `web-01,web-02`. The play rejects groups and patterns.
+
+Before launch, verify that every selected Proxmox guest and node has a resolved
 address. The play stops before gathering facts if any selected host belongs
 to `address_unresolved` or has `serviceradar_address_source: none`. It runs
 serially and stops on errors. Debian-family hosts use APT safe upgrade with

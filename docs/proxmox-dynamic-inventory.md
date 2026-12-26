@@ -85,9 +85,11 @@ a downstream tool has to read the expressions:
 | `none` | Proxmox data produced no address. |
 
 A guest with source `none` has no `ansible_host` and is placed in the
-`address_unresolved` group. Exclude it from a run with
-`--limit '!address_unresolved'`, or list the group to see what needs
-attention. Without `ansible_host`, Ansible would try to connect to the guest's
+`address_unresolved` group. List the group to see what needs attention.
+For playbooks that accept patterns, exclude the group with
+`--limit '!address_unresolved'`. For [Linux package maintenance](../README.md#linux-package-maintenance),
+follow the playbook's host selection rules.
+Without `ansible_host`, Ansible would try to connect to the guest's
 Proxmox display name, so do not treat a host in this group as a reviewed
 connection target. The plugin does not evaluate groups for Proxmox nodes; read
 `serviceradar_address_source` on a node instead.
