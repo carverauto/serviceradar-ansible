@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""Audit Proxmox VE VM discard=on state and reclaim ZFS thin-provisioned blocks."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from typing import Any
+
+DISK_KEY_RE = re.compile(r"^(scsi|virtio)\d+$")
+NON_TRIM_MARKERS = ("media=cdrom", "cloudinit", "none")
+
+
+def run_cmd(argv: list[str], check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(argv, capture_output=True, text=True, check=check)
+
+
+def parse_zpool_list(output: str) -> dict[str, dict[str, int]]:
+    pools: dict[str, dict[str, int]] = {}
+    for line in output.splitlines():
+        parts = line.strip().split("\t")
+        if len(parts) < 5:
+            continue
+        name, size, alloc, free, cap = parts[:5]
+        try:
+            pools[name] = {
+                "size_bytes": int(size),
+                "alloc_bytes": int(alloc),
+                "free_bytes": int(free),
+                "cap_pct": int(cap.rstrip("%")),
+            }
+        except ValueError:
+            continue
+    return pools
+
+
+def read_zpools() -> dict[str, dict[str, int]]:
+    proc = run_cmd(["zpool", "list", "-Hp", "-o", "name,size,alloc,free,cap"], check=False)
+    if proc.returncode != 0:
+        return {}
+    return parse_zpool_list(proc.stdout)
+
+
+def parse_running_vms(output: str) -> list[dict[str, Any]]:
+    vms: list[dict[str, Any]] = []
+    for line in output.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        vmid_str, name, status = parts[0], parts[1], parts[2]
+        if status != "running" or not vmid_str.isdigit():
+            continue
+        vms.append({"vmid": int(vmid_str), "name": name})
+    return vms
+
+
+def parse_vm_disks(config_output: str) -> dict[str, str]:
+    disks: dict[str, str] = {}
+    for line in config_output.splitlines():
+        if ":" not in line:
+            continue
+        key, raw_val = line.split(":", 1)
+        key = key.strip()
+        val = raw_val.strip()
+        if not DISK_KEY_RE.match(key):
+            continue
+        if any(marker in val for marker in NON_TRIM_MARKERS):
+            continue
+        disks[key] = val
+    return disks
+
+
+def disk_has_discard_config(spec: str) -> bool:
+    tokens = [token.strip() for token in spec.split(",")]
+    return "discard=on" in tokens
+
+
+def add_discard_to_spec(spec: str) -> str:
+    tokens = [token.strip() for token in spec.split(",") if token.strip()]
+    updated: list[str] = []
+    replaced = False
+    for token in tokens:
+        if token.startswith("discard="):
+            updated.append("discard=on")
+            replaced = True
+        else:
+            updated.append(token)
+    if not replaced:
+        updated.append("discard=on")
+    return ",".join(updated)
+
+
+def qemu_live_discard_disks(vmid: int, disks: dict[str, str]) -> set[str]:
+    pid_path = f"/var/run/qemu-server/{vmid}.pid"
+    if not os.path.exists(pid_path):
+        return set()
+    try:
+        with open(pid_path, encoding="utf-8") as fh:
+            pid = fh.read().strip()
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            args = [arg.decode("utf-8", errors="replace") for arg in fh.read().split(b"\x00")]
+    except OSError:
+        return set()
+
+    live: set[str] = set()
+    for disk_key in disks:
+        drive_token = f"id=drive-{disk_key}"
+        for arg in args:
+            if drive_token in arg and "discard=on" in arg:
+                live.add(disk_key)
+                break
+    return live
+
+
+def parse_guest_exec_result(stdout: str) -> tuple[int, str, str]:
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError:
+        return 1, stdout.strip(), "invalid JSON from qm guest exec"
+    exitcode = int(payload.get("exitcode", 1))
+    out_data = str(payload.get("out-data", "")).strip()
+    err_data = str(payload.get("err-data", "")).strip()
+    return exitcode, out_data, err_data
+
+
+def run_guest_exec(vmid: int, timeout: int, guest_argv: list[str]) -> tuple[bool, int, str, str]:
+    proc = run_cmd(
+        ["qm", "guest", "exec", str(vmid), "--timeout", str(timeout), "--", *guest_argv],
+        check=False,
+    )
+    if proc.returncode != 0:
+        reason = (proc.stderr or proc.stdout).strip() or f"qm guest exec exited {proc.returncode}"
+        return False, proc.returncode, "", reason
+    exitcode, out_data, err_data = parse_guest_exec_result(proc.stdout)
+    return True, exitcode, out_data, err_data
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--vmids", default="", help="Optional comma-separated numeric VMIDs.")
+    parser.add_argument("--enable-config", action="store_true")
+    parser.add_argument("--run-guest-fstrim", action="store_true")
+    parser.add_argument("--prune-k3s-images", action="store_true")
+    parser.add_argument("--timeout", type=int, default=180)
+    parser.add_argument("--check", action="store_true")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv if argv is not None else sys.argv[1:])
+
+    requested_vmids: set[int] = set()
+    if args.vmids.strip():
+        for token in args.vmids.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            if not token.isdigit():
+                print(json.dumps({"error": f"Invalid VMID: {token}"}))
+                return 2
+            requested_vmids.add(int(token))
+
+    pools_before = read_zpools()
+    qm_list_proc = run_cmd(["qm", "list"], check=True)
+    running_vms = parse_running_vms(qm_list_proc.stdout)
+    if requested_vmids:
+        running_vms = [vm for vm in running_vms if vm["vmid"] in requested_vmids]
+
+    vms_config_updated: list[dict[str, Any]] = []
+    vms_missing_discard: list[dict[str, Any]] = []
+    vms_pending_reboot: list[dict[str, Any]] = []
+    vms_trimmed: list[dict[str, Any]] = []
+    vms_pruned_k3s: list[dict[str, Any]] = []
+    vms_guest_agent_unavailable: list[dict[str, Any]] = []
+    changed = False
+
+    for vm in running_vms:
+        vmid = vm["vmid"]
+        name = vm["name"]
+        cfg_proc = run_cmd(["qm", "config", str(vmid)], check=True)
+        disks = parse_vm_disks(cfg_proc.stdout)
+        if not disks:
+            continue
+
+        live_discard = qemu_live_discard_disks(vmid, disks)
+        missing_for_vm: list[str] = []
+        pending_for_vm: list[str] = []
+
+        for disk_key, spec in sorted(disks.items()):
+            if disk_has_discard_config(spec):
+                if disk_key not in live_discard:
+                    pending_for_vm.append(disk_key)
+            else:
+                if args.enable_config:
+                    new_spec = add_discard_to_spec(spec)
+                    if not args.check:
+                        run_cmd(["qm", "set", str(vmid), f"--{disk_key}", new_spec], check=True)
+                        changed = True
+                    vms_config_updated.append(
+                        {
+                            "vmid": vmid,
+                            "name": name,
+                            "disk": disk_key,
+                            "old_spec": spec,
+                            "new_spec": new_spec,
+                            "planned": args.check,
+                        }
+                    )
+                    pending_for_vm.append(disk_key)
+                else:
+                    missing_for_vm.append(disk_key)
+
+        if missing_for_vm:
+            vms_missing_discard.append({"vmid": vmid, "name": name, "disks": missing_for_vm})
+        if pending_for_vm:
+            vms_pending_reboot.append({"vmid": vmid, "name": name, "disks": pending_for_vm})
+
+        if not live_discard:
+            continue
+
+        if args.prune_k3s_images and not args.check:
+            ok, exitcode, out_data, err_data = run_guest_exec(
+                vmid, args.timeout, ["test", "-x", "/usr/local/bin/k3s"]
+            )
+            if not ok:
+                vms_guest_agent_unavailable.append({"vmid": vmid, "name": name, "reason": err_data})
+                continue
+            if exitcode == 0:
+                p_ok, p_rc, p_out, p_err = run_guest_exec(
+                    vmid, args.timeout, ["/usr/local/bin/k3s", "crictl", "rmi", "--prune"]
+                )
+                if p_ok and p_rc == 0:
+                    if "Deleted:" in p_out:
+                        changed = True
+                    vms_pruned_k3s.append({"vmid": vmid, "name": name, "deleted": "Deleted:" in p_out})
+                else:
+                    vms_guest_agent_unavailable.append(
+                        {"vmid": vmid, "name": name, "reason": p_err or f"k3s prune exited {p_rc}"}
+                    )
+
+        if args.run_guest_fstrim:
+            if args.check:
+                vms_trimmed.append({"vmid": vmid, "name": name, "output": "planned"})
+            else:
+                ok, exitcode, out_data, err_data = run_guest_exec(
+                    vmid, args.timeout, ["fstrim", "-av"]
+                )
+                if not ok:
+                    vms_guest_agent_unavailable.append({"vmid": vmid, "name": name, "reason": err_data})
+                elif exitcode != 0:
+                    vms_guest_agent_unavailable.append(
+                        {"vmid": vmid, "name": name, "reason": err_data or f"fstrim exited {exitcode}"}
+                    )
+                else:
+                    lines = [line for line in out_data.splitlines() if line.strip()]
+                    if any(": 0 B (0 bytes)" not in line for line in lines):
+                        changed = True
+                    vms_trimmed.append({"vmid": vmid, "name": name, "output": lines})
+
+    pools_after = read_zpools()
+    result = {
+        "status": "planned" if args.check else "completed",
+        "changed": changed,
+        "vms_audited": len(running_vms),
+        "pools_before": pools_before,
+        "pools_after": pools_after,
+        "vms_config_updated": vms_config_updated,
+        "vms_missing_discard": vms_missing_discard,
+        "vms_pending_reboot": vms_pending_reboot,
+        "vms_pruned_k3s": vms_pruned_k3s,
+        "vms_trimmed": vms_trimmed,
+        "vms_guest_agent_unavailable": vms_guest_agent_unavailable,
+    }
+    print(json.dumps(result))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

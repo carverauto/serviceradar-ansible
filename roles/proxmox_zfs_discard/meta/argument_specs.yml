@@ -1,0 +1,50 @@
+---
+argument_specs:
+  main:
+    short_description: >-
+      Audit Proxmox VE VM discard settings and reclaim ZFS thin-provisioned space via guest fstrim.
+    options:
+      proxmox_zfs_discard_serial:
+        type: raw
+        default: 1
+        description: Rolling batch size of Proxmox VE hosts processed concurrently.
+      proxmox_zfs_discard_vmids:
+        type: list
+        elements: int
+        default: []
+        description: >-
+          Optional list of numeric VMIDs to inspect/trim. When empty, processes all
+          running QEMU VMs on the target Proxmox VE host.
+      proxmox_zfs_discard_enable_config:
+        type: bool
+        default: false
+        description: >-
+          When true, runs qm set to add discard=on to eligible scsi/virtio disks
+          missing it. Never reboots VMs; pending restarts are reported in
+          vms_pending_reboot.
+      proxmox_zfs_discard_run_guest_fstrim:
+        type: bool
+        default: true
+        description: >-
+          Run fstrim -av inside running VMs via QEMU Guest Agent when live
+          discard=on is active in the running QEMU process.
+      proxmox_zfs_discard_prune_k3s_images:
+        type: bool
+        default: false
+        description: >-
+          When true, runs k3s crictl rmi --prune via QEMU Guest Agent before
+          fstrim on guests where /usr/local/bin/k3s is present.
+      proxmox_zfs_discard_guest_exec_timeout:
+        type: int
+        default: 180
+        description: Timeout in seconds for each qm guest exec call.
+      proxmox_zfs_discard_fail_on_guest_exec_error:
+        type: bool
+        default: false
+        description: >-
+          Fail the host when a running VM with live discard=on cannot execute
+          guest commands via QEMU Guest Agent.
+      proxmox_zfs_discard_helper_path:
+        type: str
+        default: /usr/local/sbin/serviceradar-proxmox-zfs-discard
+        description: Destination path for the read/reclaim helper script on the Proxmox host.

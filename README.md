@@ -1,12 +1,13 @@
 # serviceradar-ansible
 
-Public Apache-2.0 automation for ServiceRadar operators. This repository includes
+Public Apache-2.0 automation for ServiceRadar operators. This repository includes:
 
 - Transactional Linux SSH user-CA enrollment for ServiceRadar remote access.
 - Trusted QEMU Guest Agent installation for Windows Proxmox/QEMU guests.
 - Fingerprint-pinned Linux system CA trust for private HTTPS integrations.
 - CA-verified Proxmox dynamic inventory for cluster-scoped ServiceRadar import.
 - A source-restricted, read-only SNMP agent on Linux hosts for ServiceRadar polling.
+- Recurring Linux guest and Proxmox VE ZFS thin-disk space reclamation.
 - Existing ServiceRadar agent installation and AWX connectivity playbooks.
 - [Linux package maintenance](#linux-package-maintenance) for Debian and Red Hat
   family hosts, including Proxmox VE nodes and Linux VMs.
@@ -200,6 +201,26 @@ primary configured NIC (`net0`), or the static address of an LXC container.
 A QEMU guest needs a working QEMU Guest Agent for this. See the
 [Proxmox inventory guide](docs/proxmox-dynamic-inventory.md#what-the-inventory-reports)
 for how to identify unresolved guests and check node addresses.
+
+## Linux and Proxmox disk space reclamation
+
+`reclaim-linux-disk-space.yml` (role `linux_disk_reclaim`) is designed for
+recurring scheduled maintenance from ServiceRadar / AWX or on-demand runs via
+the ServiceRadar CLI. It rolls one host at a time (`serial: 1` by default),
+prunes unused container images (`k3s crictl`, `crictl`, `docker`, `podman`),
+optionally vacuums `journald`, runs `fstrim` to return freed blocks to
+thin-provisioned storage (ZFS, Ceph, LVM-thin, NVMe), enables `fstrim.timer`,
+and reports any block devices lacking hypervisor discard support (`DISC-GRAN=0`).
+See [`roles/linux_disk_reclaim/README.md`](roles/linux_disk_reclaim/README.md).
+
+`reclaim-proxmox-zfs-discard.yml` (role `proxmox_zfs_discard`) targets Proxmox
+VE hypervisors directly to audit thin-provisioned QEMU disks (`scsi*` /
+`virtio*`) for `discard=on` in both `qm config` and live QEMU processes,
+optionally enables `discard=on` in VM configuration without rebooting guests,
+and runs guest `fstrim -av` via QEMU Guest Agent on VMs with live discard
+active. VMs whose `discard=on` config change awaits a planned rolling restart
+are reported in `vms_pending_reboot`. See
+[`roles/proxmox_zfs_discard/README.md`](roles/proxmox_zfs_discard/README.md).
 
 ## Agent installation content
 

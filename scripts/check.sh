@@ -7,6 +7,7 @@ cd "${repo_root}"
 python3 tests/validate_repository.py
 python3 -m unittest discover -s tests -p 'test_*.py'
 python3 -m py_compile \
+  roles/proxmox_zfs_discard/files/proxmox-zfs-discard-reclaim \
   roles/remote_access_ssh_ca/files/serviceradar-ssh-ca-activate \
   roles/remote_access_ssh_ca/files/serviceradar-ssh-ca-metadata-digest \
   roles/remote_access_ssh_ca/files/serviceradar-ssh-ca-policy-digest \
@@ -15,6 +16,7 @@ python3 -m py_compile \
   scripts/content_digest.py \
   scripts/render_proxmox_address_compose.py \
   tests/test_awx_callback_credential_contract.py \
+  tests/test_disk_reclaim.py \
   tests/test_linux_snmp_agent_role.py \
   tests/test_workflow_yaml_contract.py \
   tests/validate_repository.py
@@ -47,7 +49,8 @@ if command -v ansible-playbook >/dev/null 2>&1; then
   done < <(
     find . -maxdepth 1 -type f \
       \( -name 'remote-access-*.yml' -o -name 'install-*.yml' \
-         -o -name 'qemu-guest-agent-*.yml' -o -name 'upgrade-linux-packages.yml' -o -name 'ping.yml' \) \
+         -o -name 'reclaim-*.yml' -o -name 'qemu-guest-agent-*.yml' \
+         -o -name 'upgrade-linux-packages.yml' -o -name 'ping.yml' \) \
       -print | sort
   )
 else

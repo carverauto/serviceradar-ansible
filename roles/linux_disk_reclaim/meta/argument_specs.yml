@@ -1,0 +1,57 @@
+---
+argument_specs:
+  main:
+    short_description: >-
+      Prune unused container images, vacuum optional journals, and run fstrim on Linux hosts.
+    options:
+      linux_disk_reclaim_serial:
+        type: raw
+        default: 1
+        description: Rolling batch size (integer or percentage) used by the root playbook.
+      linux_disk_reclaim_prune_container_images:
+        type: bool
+        default: true
+        description: Prune unused container images from detected container runtimes.
+      linux_disk_reclaim_container_runtimes:
+        type: list
+        elements: str
+        default:
+          - k3s
+          - crictl
+          - docker
+          - podman
+        description: >-
+          Ordered list of container runtimes to check for unused image pruning.
+          Supported values: k3s, crictl, docker, podman.
+      linux_disk_reclaim_run_fstrim:
+        type: bool
+        default: true
+        description: Run fstrim to discard unused filesystem blocks back to underlying storage.
+      linux_disk_reclaim_mount_points:
+        type: list
+        elements: str
+        default: []
+        description: >-
+          Explicit absolute mount points to trim. When empty, runs fstrim --all --verbose.
+      linux_disk_reclaim_enable_fstrim_timer:
+        type: bool
+        default: true
+        description: Enable and start systemd fstrim.timer when the unit is present on the host.
+      linux_disk_reclaim_vacuum_journal:
+        type: bool
+        default: false
+        description: Vacuum systemd journal logs before running fstrim.
+      linux_disk_reclaim_journal_vacuum_size:
+        type: str
+        default: "500M"
+        description: Target maximum size passed to journalctl --vacuum-size when vacuuming journals.
+      linux_disk_reclaim_journal_vacuum_time:
+        type: str
+        default: ""
+        description: Optional retention window passed to journalctl --vacuum-time (for example, 14d).
+      linux_disk_reclaim_fail_on_missing_discard:
+        type: bool
+        default: false
+        description: >-
+          Fail the host if any root or mounted block device reports DISC-GRAN=0
+          (for example, a VM disk without hypervisor discard=on).

@@ -1,0 +1,326 @@
+---
+- name: Validate linux_disk_reclaim inputs and platform
+  ansible.builtin.include_tasks: validate.yml
+
+- name: Capture root filesystem usage before reclamation
+  ansible.builtin.command:
+    argv:
+      - df
+      - -B1
+      - --output=used,avail
+      - /
+  register: linux_disk_reclaim_df_before
+  changed_when: false
+  check_mode: false
+
+- name: Inspect block device discard capability
+  ansible.builtin.command:
+    argv:
+      - lsblk
+      - -dn
+      - -b
+      - -o
+      - NAME,TYPE,DISC-GRAN,DISC-MAX
+  register: linux_disk_reclaim_lsblk
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Identify block disks lacking discard support
+  ansible.builtin.set_fact:
+    linux_disk_reclaim_devices_without_discard: >-
+      {{
+        linux_disk_reclaim_lsblk.stdout_lines | default([])
+        | map('split')
+        | selectattr(1, 'defined')
+        | selectattr(1, 'equalto', 'disk')
+        | selectattr(2, 'defined')
+        | selectattr(2, 'equalto', '0')
+        | map(attribute=0)
+        | list
+      }}
+    linux_disk_reclaim_used_before_bytes: >-
+      {{ (linux_disk_reclaim_df_before.stdout_lines[-1].split()[0]) | int }}
+    linux_disk_reclaim_runtimes_pruned: []
+    linux_disk_reclaim_fstrim_lines: []
+
+- name: Enforce discard capability when required
+  ansible.builtin.assert:
+    that:
+      - linux_disk_reclaim_devices_without_discard | length == 0
+    fail_msg: >-
+      Block devices on {{ inventory_hostname }} do not advertise discard support
+      (DISC-GRAN=0): {{ linux_disk_reclaim_devices_without_discard | join(', ') }}.
+      Enable discard=on on the hypervisor disk and restart the VM before trimming.
+  when: linux_disk_reclaim_fail_on_missing_discard | bool
+
+- name: Prune unused container images across detected runtimes
+  when: linux_disk_reclaim_prune_container_images | bool
+  block:
+    - name: Check availability of k3s binary
+      ansible.builtin.stat:
+        path: /usr/local/bin/k3s
+      register: linux_disk_reclaim_k3s_bin
+      check_mode: false
+      when: "'k3s' in linux_disk_reclaim_container_runtimes"
+
+    - name: Check availability of standalone crictl binary
+      ansible.builtin.command:
+        argv:
+          - which
+          - crictl
+      register: linux_disk_reclaim_crictl_bin
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: "'crictl' in linux_disk_reclaim_container_runtimes"
+
+    - name: Check availability of docker binary
+      ansible.builtin.command:
+        argv:
+          - which
+          - docker
+      register: linux_disk_reclaim_docker_bin
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: "'docker' in linux_disk_reclaim_container_runtimes"
+
+    - name: Check availability of podman binary
+      ansible.builtin.command:
+        argv:
+          - which
+          - podman
+      register: linux_disk_reclaim_podman_bin
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: "'podman' in linux_disk_reclaim_container_runtimes"
+
+    - name: Prune unused images via k3s crictl
+      ansible.builtin.command:
+        argv:
+          - /usr/local/bin/k3s
+          - crictl
+          - rmi
+          - --prune
+      register: linux_disk_reclaim_k3s_prune
+      changed_when: >-
+        not ansible_check_mode and
+        ('Deleted:' in (linux_disk_reclaim_k3s_prune.stdout | default('')))
+      when:
+        - "'k3s' in linux_disk_reclaim_container_runtimes"
+        - linux_disk_reclaim_k3s_bin.stat.exists | default(false)
+        - not ansible_check_mode
+
+    - name: Record k3s runtime prune participation
+      ansible.builtin.set_fact:
+        linux_disk_reclaim_runtimes_pruned: "{{ linux_disk_reclaim_runtimes_pruned + ['k3s'] }}"
+      when:
+        - "'k3s' in linux_disk_reclaim_container_runtimes"
+        - linux_disk_reclaim_k3s_bin.stat.exists | default(false)
+
+    - name: Prune unused images via standalone crictl
+      ansible.builtin.command:
+        argv:
+          - "{{ linux_disk_reclaim_crictl_bin.stdout | trim }}"
+          - rmi
+          - --prune
+      register: linux_disk_reclaim_crictl_prune
+      changed_when: >-
+        not ansible_check_mode and
+        ('Deleted:' in (linux_disk_reclaim_crictl_prune.stdout | default('')))
+      when:
+        - "'crictl' in linux_disk_reclaim_container_runtimes"
+        - not (linux_disk_reclaim_k3s_bin.stat.exists | default(false))
+        - (linux_disk_reclaim_crictl_bin.rc | default(1)) == 0
+        - not ansible_check_mode
+
+    - name: Record standalone crictl runtime prune participation
+      ansible.builtin.set_fact:
+        linux_disk_reclaim_runtimes_pruned: "{{ linux_disk_reclaim_runtimes_pruned + ['crictl'] }}"
+      when:
+        - "'crictl' in linux_disk_reclaim_container_runtimes"
+        - not (linux_disk_reclaim_k3s_bin.stat.exists | default(false))
+        - (linux_disk_reclaim_crictl_bin.rc | default(1)) == 0
+
+    - name: Prune unused images via docker
+      ansible.builtin.command:
+        argv:
+          - "{{ linux_disk_reclaim_docker_bin.stdout | trim }}"
+          - image
+          - prune
+          - -af
+      register: linux_disk_reclaim_docker_prune
+      changed_when: >-
+        not ansible_check_mode and
+        ('Total reclaimed space: 0B' not in (linux_disk_reclaim_docker_prune.stdout | default('')))
+      when:
+        - "'docker' in linux_disk_reclaim_container_runtimes"
+        - (linux_disk_reclaim_docker_bin.rc | default(1)) == 0
+        - not ansible_check_mode
+
+    - name: Record docker runtime prune participation
+      ansible.builtin.set_fact:
+        linux_disk_reclaim_runtimes_pruned: "{{ linux_disk_reclaim_runtimes_pruned + ['docker'] }}"
+      when:
+        - "'docker' in linux_disk_reclaim_container_runtimes"
+        - (linux_disk_reclaim_docker_bin.rc | default(1)) == 0
+
+    - name: Prune unused images via podman
+      ansible.builtin.command:
+        argv:
+          - "{{ linux_disk_reclaim_podman_bin.stdout | trim }}"
+          - image
+          - prune
+          - -af
+      register: linux_disk_reclaim_podman_prune
+      changed_when: >-
+        not ansible_check_mode and
+        ((linux_disk_reclaim_podman_prune.stdout | default('') | trim) | length > 0)
+      when:
+        - "'podman' in linux_disk_reclaim_container_runtimes"
+        - (linux_disk_reclaim_podman_bin.rc | default(1)) == 0
+        - not ansible_check_mode
+
+    - name: Record podman runtime prune participation
+      ansible.builtin.set_fact:
+        linux_disk_reclaim_runtimes_pruned: "{{ linux_disk_reclaim_runtimes_pruned + ['podman'] }}"
+      when:
+        - "'podman' in linux_disk_reclaim_container_runtimes"
+        - (linux_disk_reclaim_podman_bin.rc | default(1)) == 0
+
+- name: Vacuum systemd journal logs by size when enabled
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - "--vacuum-size={{ linux_disk_reclaim_journal_vacuum_size }}"
+  register: linux_disk_reclaim_journal_size
+  changed_when: >-
+    not ansible_check_mode and
+    ('freed 0B' not in (linux_disk_reclaim_journal_size.stderr | default('')))
+  when:
+    - linux_disk_reclaim_vacuum_journal | bool
+    - linux_disk_reclaim_journal_vacuum_size | length > 0
+    - not ansible_check_mode
+
+- name: Vacuum systemd journal logs by age when enabled
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - "--vacuum-time={{ linux_disk_reclaim_journal_vacuum_time }}"
+  register: linux_disk_reclaim_journal_time
+  changed_when: >-
+    not ansible_check_mode and
+    ('freed 0B' not in (linux_disk_reclaim_journal_time.stderr | default('')))
+  when:
+    - linux_disk_reclaim_vacuum_journal | bool
+    - linux_disk_reclaim_journal_vacuum_time | length > 0
+    - not ansible_check_mode
+
+- name: Run fstrim across all discard-capable mounted filesystems
+  ansible.builtin.command:
+    argv:
+      - fstrim
+      - --all
+      - --verbose
+  register: linux_disk_reclaim_fstrim_all
+  changed_when: >-
+    not ansible_check_mode and
+    (
+      linux_disk_reclaim_fstrim_all.stdout_lines | default([])
+      | reject('search', ': 0 B \(0 bytes\)')
+      | list
+      | length > 0
+    )
+  when:
+    - linux_disk_reclaim_run_fstrim | bool
+    - linux_disk_reclaim_mount_points | length == 0
+    - not ansible_check_mode
+
+- name: Run fstrim on explicit mount points
+  ansible.builtin.command:
+    argv:
+      - fstrim
+      - --verbose
+      - "{{ item }}"
+  loop: "{{ linux_disk_reclaim_mount_points }}"
+  register: linux_disk_reclaim_fstrim_mounts
+  changed_when: >-
+    not ansible_check_mode and
+    ((linux_disk_reclaim_fstrim_mounts.stdout | default('')) is not search(': 0 B \(0 bytes\)'))
+  when:
+    - linux_disk_reclaim_run_fstrim | bool
+    - linux_disk_reclaim_mount_points | length > 0
+    - not ansible_check_mode
+
+- name: Collect fstrim output lines
+  ansible.builtin.set_fact:
+    linux_disk_reclaim_fstrim_lines: >-
+      {{
+        (linux_disk_reclaim_fstrim_all.stdout_lines | default([]))
+        if (linux_disk_reclaim_mount_points | length == 0)
+        else (
+          linux_disk_reclaim_fstrim_mounts.results | default([])
+          | map(attribute='stdout_lines', default=[])
+          | flatten
+          | list
+        )
+      }}
+  when:
+    - linux_disk_reclaim_run_fstrim | bool
+    - not ansible_check_mode
+
+- name: Enable periodic systemd fstrim.timer when available
+  when: linux_disk_reclaim_enable_fstrim_timer | bool
+  block:
+    - name: Check if fstrim.timer unit exists
+      ansible.builtin.command:
+        argv:
+          - systemctl
+          - list-unit-files
+          - fstrim.timer
+          - --no-legend
+      register: linux_disk_reclaim_fstrim_timer_unit
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Enable and start fstrim.timer
+      ansible.builtin.systemd_service:
+        name: fstrim.timer
+        enabled: true
+        state: started
+      when:
+        - linux_disk_reclaim_fstrim_timer_unit.rc == 0
+        - "'fstrim.timer' in (linux_disk_reclaim_fstrim_timer_unit.stdout | default(''))"
+
+- name: Capture root filesystem usage after reclamation
+  ansible.builtin.command:
+    argv:
+      - df
+      - -B1
+      - --output=used,avail
+      - /
+  register: linux_disk_reclaim_df_after
+  changed_when: false
+  check_mode: false
+
+- name: Report Linux disk space reclamation summary
+  ansible.builtin.debug:
+    msg:
+      status: "{{ 'planned' if ansible_check_mode else 'completed' }}"
+      host: "{{ inventory_hostname }}"
+      runtimes_pruned: "{{ linux_disk_reclaim_runtimes_pruned }}"
+      fstrim_output: "{{ linux_disk_reclaim_fstrim_lines }}"
+      devices_without_discard: "{{ linux_disk_reclaim_devices_without_discard }}"
+      root_used_before_bytes: "{{ linux_disk_reclaim_used_before_bytes | int }}"
+      root_used_after_bytes: "{{ (linux_disk_reclaim_df_after.stdout_lines[-1].split()[0]) | int }}"
+      reclaimed_guest_bytes: >-
+        {{
+          [
+            (linux_disk_reclaim_used_before_bytes | int)
+            - ((linux_disk_reclaim_df_after.stdout_lines[-1].split()[0]) | int),
+            0
+          ] | max
+        }}
