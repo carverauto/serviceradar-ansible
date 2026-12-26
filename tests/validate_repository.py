@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import subprocess
 
 import yaml
 
@@ -389,12 +390,10 @@ def check_windows_qga() -> None:
     if present:
         raise AssertionError(f"unsafe Windows QGA task pattern present: {present}")
 
-    galaxy = (ROOT / "galaxy.yml").read_text(encoding="utf-8")
+    galaxy = load_unique_yaml(ROOT / "galaxy.yml")
     requirements = load_unique_yaml(ROOT / "requirements.yml")
-    execution_environment = (ROOT / "execution-environment.yml").read_text(
-        encoding="utf-8"
-    )
-    if 'ansible.windows: \">=2.4.0,<3.0.0\"' not in galaxy:
+    execution_environment = load_unique_yaml(ROOT / "execution-environment.yml")
+    if galaxy.get("dependencies", {}).get("ansible.windows") != ">=2.4.0,<3.0.0":
         raise AssertionError("collection must declare the supported ansible.windows range")
     if requirements != {
         "collections": [
@@ -406,13 +405,44 @@ def check_windows_qga() -> None:
         ]
     }:
         raise AssertionError("AWX requires the reviewed ansible.windows 2.4.0 release commit")
-    for value in (
-        "quay.io/ansible/awx-ee@sha256:d6fca88c8c26e143b1fc71cc60db3b0ee06c43cc46fd395e902dcec3dbc5af9b",
-        "galaxy: requirements.yml",
-        "ansible\\.windows[[:space:]]+2\\.4\\.0",
+    if execution_environment.get("images", {}).get("base_image", {}).get("name") != (
+        "quay.io/ansible/awx-ee@sha256:d6fca88c8c26e143b1fc71cc60db3b0ee06c43cc46fd395e902dcec3dbc5af9b"
     ):
-        if value not in execution_environment:
-            raise AssertionError(f"Windows AWX execution environment missing: {value}")
+        raise AssertionError("Windows AWX execution environment must use the pinned AWX EE image")
+    if execution_environment.get("dependencies") != {"galaxy": "requirements.yml"}:
+        raise AssertionError("Windows AWX execution environment must install requirements.yml")
+    final_steps = execution_environment.get("additional_build_steps", {}).get("append_final")
+    if not isinstance(final_steps, list) or len(final_steps) != 1:
+        raise AssertionError("Windows AWX execution environment needs one final version check")
+    step = final_steps[0]
+    if not isinstance(step, str) or not step.startswith("RUN "):
+        raise AssertionError("Windows AWX execution environment version check must be a RUN step")
+    stages = [shlex.split(stage) for stage in step[len("RUN "):].split("|")]
+    if len(stages) != 2 or stages[0] != [
+        "ansible-galaxy",
+        "collection",
+        "list",
+        "ansible.windows",
+    ]:
+        raise AssertionError("Windows AWX execution environment must list ansible.windows")
+    version_filter = stages[1]
+    if version_filter[:1] != ["grep"]:
+        raise AssertionError("Windows AWX execution environment must filter with grep")
+    for listing, accepted in (
+        ("ansible.windows 2.4.0\n", True),
+        ("ansible.windows 2.4.1\n", False),
+        ("ansible.windows 2.4.0.post1\n", False),
+        ("ansible.windows 3.0.0\n", False),
+        ("community.windows 2.4.0\n", False),
+        ("", False),
+    ):
+        result = subprocess.run(
+            version_filter, input=listing, text=True, capture_output=True, check=False
+        )
+        if (result.returncode == 0) != accepted:
+            raise AssertionError(
+                f"Windows AWX execution environment version check mishandles {listing!r}"
+            )
 
     scenario = (ROOT / "molecule/windows_qga_static/converge.yml").read_text(
         encoding="utf-8"
