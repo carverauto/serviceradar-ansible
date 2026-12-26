@@ -1,0 +1,46 @@
+---
+- name: Verify target host is Linux
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['system'] == 'Linux'
+    fail_msg: >-
+      {{ inventory_hostname }} reports system={{ ansible_facts['system'] | default('unknown') }};
+      linux_disk_reclaim supports Linux hosts only.
+
+- name: Validate requested container runtimes
+  ansible.builtin.assert:
+    that:
+      - linux_disk_reclaim_container_runtimes is sequence
+      - linux_disk_reclaim_container_runtimes is not string
+      - (linux_disk_reclaim_container_runtimes | difference(['k3s', 'crictl', 'docker', 'podman']) | length) == 0
+    fail_msg: >-
+      linux_disk_reclaim_container_runtimes must only contain values from
+      [k3s, crictl, docker, podman].
+
+- name: Validate explicit fstrim mount points
+  ansible.builtin.assert:
+    that:
+      - linux_disk_reclaim_mount_points is sequence
+      - linux_disk_reclaim_mount_points is not string
+      - item is string
+      - item is match('^/[^\r\n\0]*$')
+    fail_msg: "Each entry in linux_disk_reclaim_mount_points must be an absolute path: {{ item }}"
+  loop: "{{ linux_disk_reclaim_mount_points }}"
+
+- name: Validate journal vacuum parameters when enabled
+  ansible.builtin.assert:
+    that:
+      - >-
+        (linux_disk_reclaim_journal_vacuum_size | length == 0) or
+        (linux_disk_reclaim_journal_vacuum_size is match('^[0-9]+(\.[0-9]+)?[KMGTP]?$'))
+      - >-
+        (linux_disk_reclaim_journal_vacuum_time | length == 0) or
+        (linux_disk_reclaim_journal_vacuum_time is match('^[0-9]+(s|m|min|h|d|w|month|y)$'))
+      - >-
+        (linux_disk_reclaim_journal_vacuum_size | length > 0) or
+        (linux_disk_reclaim_journal_vacuum_time | length > 0)
+    fail_msg: >-
+      When linux_disk_reclaim_vacuum_journal is true, provide a valid
+      linux_disk_reclaim_journal_vacuum_size (for example 500M) and/or
+      linux_disk_reclaim_journal_vacuum_time (for example 14d).
+  when: linux_disk_reclaim_vacuum_journal | bool

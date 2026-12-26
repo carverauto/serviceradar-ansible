@@ -1,0 +1,98 @@
+---
+- name: Verify target host is Linux
+  ansible.builtin.assert:
+    that:
+      - ansible_facts['system'] == 'Linux'
+    fail_msg: "proxmox_zfs_discard targets Proxmox VE Linux hosts only."
+
+- name: Verify Proxmox VE qm binary is installed
+  ansible.builtin.stat:
+    path: /usr/sbin/qm
+  register: proxmox_zfs_discard_qm_bin
+  check_mode: false
+
+- name: Require Proxmox VE host tools
+  ansible.builtin.assert:
+    that:
+      - proxmox_zfs_discard_qm_bin.stat.exists
+    fail_msg: >-
+      /usr/sbin/qm was not found on {{ inventory_hostname }};
+      target Proxmox VE hypervisor hosts with reclaim-proxmox-zfs-discard.yml.
+
+- name: Validate proxmox_zfs_discard parameters
+  ansible.builtin.assert:
+    that:
+      - proxmox_zfs_discard_vmids is sequence
+      - proxmox_zfs_discard_vmids is not string
+      - (proxmox_zfs_discard_guest_exec_timeout | int) >= 10
+      - proxmox_zfs_discard_helper_path is match('^/[^\r\n\0]+$')
+    fail_msg: "Invalid proxmox_zfs_discard parameters supplied."
+
+- name: Install Proxmox ZFS discard helper script
+  ansible.builtin.copy:
+    src: proxmox-zfs-discard-reclaim
+    dest: "{{ proxmox_zfs_discard_helper_path }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Check whether Proxmox ZFS discard helper script is present on disk
+  ansible.builtin.stat:
+    path: "{{ proxmox_zfs_discard_helper_path }}"
+  register: proxmox_zfs_discard_helper_stat
+  check_mode: false
+
+- name: Build helper argument vector
+  ansible.builtin.set_fact:
+    proxmox_zfs_discard_argv: >-
+      {{
+        [
+          'python3',
+          proxmox_zfs_discard_helper_path,
+          '--timeout',
+          (proxmox_zfs_discard_guest_exec_timeout | int | string)
+        ]
+        + (['--vmids', (proxmox_zfs_discard_vmids | map('string') | join(','))]
+           if (proxmox_zfs_discard_vmids | length > 0) else [])
+        + (['--enable-config'] if (proxmox_zfs_discard_enable_config | bool) else [])
+        + (['--run-guest-fstrim'] if (proxmox_zfs_discard_run_guest_fstrim | bool) else [])
+        + (['--prune-k3s-images'] if (proxmox_zfs_discard_prune_k3s_images | bool) else [])
+        + (['--check'] if ansible_check_mode else [])
+      }}
+
+- name: Audit and reclaim Proxmox ZFS VM disk space
+  ansible.builtin.command:
+    argv: "{{ proxmox_zfs_discard_argv }}"
+  register: proxmox_zfs_discard_cmd
+  changed_when: >-
+    not ansible_check_mode and
+    ((proxmox_zfs_discard_cmd.stdout | default('{}') | from_json).changed | default(false))
+  check_mode: false
+  when: proxmox_zfs_discard_helper_stat.stat.exists
+
+- name: Parse Proxmox ZFS discard report
+  ansible.builtin.set_fact:
+    proxmox_zfs_discard_report: >-
+      {{
+        (proxmox_zfs_discard_cmd.stdout | from_json)
+        if proxmox_zfs_discard_helper_stat.stat.exists
+        else {
+          'status': 'planned',
+          'changed': false,
+          'helper_installed': false,
+          'note': 'Helper script will be installed on a non-check run before auditing VMs.'
+        }
+      }}
+
+- name: Fail when guest agent execution is required and any VM failed
+  ansible.builtin.assert:
+    that:
+      - (proxmox_zfs_discard_report.vms_guest_agent_unavailable | default([]) | length) == 0
+    fail_msg: >-
+      QEMU Guest Agent execution failed on {{ inventory_hostname }} for:
+      {{ proxmox_zfs_discard_report.vms_guest_agent_unavailable }}
+  when: proxmox_zfs_discard_fail_on_guest_exec_error | bool
+
+- name: Report Proxmox ZFS discard reclamation summary
+  ansible.builtin.debug:
+    msg: "{{ proxmox_zfs_discard_report }}"

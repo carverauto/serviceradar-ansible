@@ -1,0 +1,15 @@
+---
+linux_disk_reclaim_serial: 1
+linux_disk_reclaim_prune_container_images: true
+linux_disk_reclaim_container_runtimes:
+  - k3s
+  - crictl
+  - docker
+  - podman
+linux_disk_reclaim_run_fstrim: true
+linux_disk_reclaim_mount_points: []
+linux_disk_reclaim_enable_fstrim_timer: true
+linux_disk_reclaim_vacuum_journal: false
+linux_disk_reclaim_journal_vacuum_size: "500M"
+linux_disk_reclaim_journal_vacuum_time: ""
+linux_disk_reclaim_fail_on_missing_discard: false

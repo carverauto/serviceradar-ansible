@@ -1,0 +1,17 @@
+---
+# Reclaim guest disk space on Linux hosts and Kubernetes nodes by pruning unused
+# container images, optionally vacuuming systemd journals, running fstrim to
+# return freed blocks to thin-provisioned storage (ZFS, Ceph, LVM-thin, NVMe),
+# and ensuring fstrim.timer is enabled.
+#
+# Safe for recurring scheduled runs in ServiceRadar / AWX or on-demand execution
+# via the ServiceRadar CLI. Keep target_hosts=all in AWX and supply an explicit
+# host limit per launch. See roles/linux_disk_reclaim/README.md.
+- name: Reclaim Linux guest disk space and return freed blocks via fstrim
+  hosts: "{{ target_hosts | default('all') }}"
+  serial: "{{ linux_disk_reclaim_serial | default(1) }}"
+  become: true
+  gather_facts: true
+
+  roles:
+    - role: linux_disk_reclaim

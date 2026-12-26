@@ -1,0 +1,18 @@
+---
+# Audit Proxmox VE thin-provisioned VM disks for discard=on (both VM config and
+# live QEMU process state), optionally enable discard=on in VM config, and run
+# guest fstrim via QEMU Guest Agent on running VMs with live discard support to
+# reclaim space on ZFS pools.
+#
+# Never performs uncoordinated VM reboots; VMs whose discard=on config change
+# requires a restart are reported in vms_pending_reboot. Keep target_hosts=all
+# in AWX and pass an explicit Proxmox host limit. See
+# roles/proxmox_zfs_discard/README.md.
+- name: Audit and reclaim Proxmox VE ZFS thin-provisioned VM disk space
+  hosts: "{{ target_hosts | default('all') }}"
+  serial: "{{ proxmox_zfs_discard_serial | default(1) }}"
+  become: true
+  gather_facts: true
+
+  roles:
+    - role: proxmox_zfs_discard

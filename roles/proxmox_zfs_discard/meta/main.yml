@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  author: ServiceRadar Authors
+  description: >-
+    Audit Proxmox VE thin-provisioned VM discard settings, optionally enable
+    discard=on in VM configs, and run guest fstrim via QEMU Guest Agent to
+    reclaim ZFS pool space.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions: [bookworm]
+dependencies: []

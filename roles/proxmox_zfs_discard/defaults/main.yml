@@ -1,0 +1,9 @@
+---
+proxmox_zfs_discard_serial: 1
+proxmox_zfs_discard_vmids: []
+proxmox_zfs_discard_enable_config: false
+proxmox_zfs_discard_run_guest_fstrim: true
+proxmox_zfs_discard_prune_k3s_images: false
+proxmox_zfs_discard_guest_exec_timeout: 180
+proxmox_zfs_discard_fail_on_guest_exec_error: false
+proxmox_zfs_discard_helper_path: /usr/local/sbin/serviceradar-proxmox-zfs-discard
