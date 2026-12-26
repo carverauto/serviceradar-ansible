@@ -18,6 +18,8 @@
     - name: Require resolved Proxmox addresses before starting the first batch
       ansible.builtin.assert:
         that:
+          - hostvars[item].ansible_host is string
+          - hostvars[item].ansible_host | trim | length > 0
           - item not in groups.get('address_unresolved', [])
           - hostvars[item].serviceradar_address_source | default('') != 'none'
         fail_msg: "Unresolved Proxmox address for {{ item }}"

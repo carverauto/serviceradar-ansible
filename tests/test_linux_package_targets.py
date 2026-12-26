@@ -13,10 +13,12 @@ import yaml
 class PackageTargets(unittest.TestCase):
     def test_resolution_before_first_connection(self):
         cases = [
-            ("guest", {}, True, False),
-            ("node", {"serviceradar_address_source": "none"}, False, False),
+            ("guest", {"ansible_host": "192.0.2.2"}, True, False),
+            ("node", {"serviceradar_address_source": "none", "ansible_host": "192.0.2.2"}, False, False),
             ("pve", {"serviceradar_address_source": "plugin_default", "ansible_host": "192.0.2.1"}, False, True),
-            ("static", {}, False, True),
+            ("missing", {}, False, False),
+            ("blank", {"ansible_host": "  "}, False, False),
+            ("static", {"ansible_host": "192.0.2.2"}, False, True),
         ]
         for name, variables, grouped, allowed in cases:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
@@ -25,7 +27,7 @@ class PackageTargets(unittest.TestCase):
                 ssh.write_text('#!/bin/sh\ntouch "$ATTEMPT"\nexit 255\n')
                 ssh.chmod(0o700)
                 inventory = Path(directory) / "inventory.yml"
-                hosts = {"canary": {}, name: variables}
+                hosts = {"canary": {"ansible_host": "192.0.2.3"}, name: variables}
                 group = {"hosts": {name: {}}} if grouped else {"hosts": {"excluded": {}}}
                 inventory.write_text(yaml.safe_dump({"all": {
                     "vars": {"ansible_connection": "ssh", "ansible_ssh_executable": str(ssh)},

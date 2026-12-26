@@ -330,7 +330,11 @@ explicitly; an AWX job completing does not establish agent connectivity.
 Use `upgrade-linux-packages.yml` in a reviewed AWX job template per inventory.
 Pin the project revision and execution environment, attach a machine credential
 with privilege escalation, enable prompted limit and job type, and disable
-slicing, concurrent jobs, surveys and arbitrary extra variables. Review the
+slicing, concurrent jobs and arbitrary extra variables. Enable only the
+ServiceRadar dispatch marker survey. Declare two required text fields without
+defaults, `serviceradar_dispatch_id` (minimum and maximum 36 characters) and
+`serviceradar_snapshot_digest` (minimum and maximum 64 characters). ServiceRadar
+supplies both values. Do not add operator input fields. Review the
 binding in ServiceRadar. Select exact devices in one inventory and start with
 a single canary in check mode. Check mode can use cached metadata. Inspect the
 operation, run the canary, verify service and cluster health, then proceed in
@@ -339,8 +343,9 @@ small batches. Use separate operations for quorum peers and hypervisors.
 Use a comma-separated limit of unique inventory host names without spaces,
 such as `web-01,web-02`. The play rejects groups and patterns.
 
-Before launch, verify that every selected Proxmox guest and node has a resolved
-address. The play stops before gathering facts if any selected host belongs
+Set an explicit nonblank `ansible_host` on every host, including static entries.
+Verify each address against the reviewed device before launch. The play stops
+before gathering facts if any selected host lacks that address, belongs
 to `address_unresolved` or has `serviceradar_address_source: none`. It runs
 serially and stops on errors. Debian-family hosts use APT safe upgrade with
 new dependencies and no removals. Red Hat family hosts require DNF or DNF5
