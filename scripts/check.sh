@@ -47,7 +47,7 @@ if command -v ansible-playbook >/dev/null 2>&1; then
   done < <(
     find . -maxdepth 1 -type f \
       \( -name 'remote-access-*.yml' -o -name 'install-*.yml' \
-         -o -name 'qemu-guest-agent-*.yml' -o -name 'ping.yml' \) \
+         -o -name 'qemu-guest-agent-*.yml' -o -name 'upgrade-linux-packages.yml' -o -name 'ping.yml' \) \
       -print | sort
   )
 else

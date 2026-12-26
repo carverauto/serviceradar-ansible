@@ -1,0 +1,58 @@
+---
+- name: Upgrade installed Linux packages within the current release
+  hosts: all
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Require an exact list of inventory host names from the reviewed launch
+      ansible.builtin.assert:
+        that:
+          - ansible_limit is defined
+          - ansible_limit is match('^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*$')
+          - ansible_limit.split(',') | intersect(groups.keys() | list) | length == 0
+          - ansible_limit.split(',') | sort == ansible_play_hosts_all | sort
+        fail_msg: Supply an explicit comma-separated host limit without groups or patterns.
+
+    - name: Require resolved Proxmox addresses before starting the first batch
+      ansible.builtin.assert:
+        that:
+          - item not in groups.get('address_unresolved', [])
+          - hostvars[item].serviceradar_address_source | default('') != 'none'
+        fail_msg: "Unresolved Proxmox address for {{ item }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: inventory_hostname == ansible_play_hosts_all[0]
+
+    - name: Identify the platform and package manager
+      ansible.builtin.setup:
+        gather_subset: ['!all', 'min']
+
+    - name: Reject unsupported platforms
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.system == 'Linux'
+          - >-
+            (ansible_facts.os_family == 'Debian' and ansible_facts.pkg_mgr == 'apt') or
+            (ansible_facts.os_family == 'RedHat' and ansible_facts.pkg_mgr in ['dnf', 'dnf5'])
+
+    - name: Refresh APT metadata and safely upgrade including new dependencies
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: safe
+        force_apt_get: true
+        fail_on_autoremove: true
+        lock_timeout: 300
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      when: ansible_facts.pkg_mgr == 'apt'
+
+    - name: Refresh DNF metadata and upgrade installed packages
+      ansible.builtin.dnf:
+        name: '*'
+        state: latest  # noqa package-latest
+        update_cache: true
+        lock_timeout: 300
+        allowerasing: false
+        disable_gpg_check: false
+      when: ansible_facts.pkg_mgr in ['dnf', 'dnf5']
