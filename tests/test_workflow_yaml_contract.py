@@ -42,6 +42,38 @@ class WorkflowYamlContractTest(unittest.TestCase):
     def test_reviewed_quality_workflow_satisfies_the_contract(self) -> None:
         contract.check_ci_boundary()
 
+    def test_commented_collection_installs_are_rejected(self) -> None:
+        for job, requirements in (
+            ("lint-and-syntax", "requirements.yml"),
+            ("molecule-systemd-sshd", "requirements.yml"),
+            ("molecule-systemd-sshd", "molecule/preflight/collections.yml"),
+        ):
+            with self.subTest(job=job, requirements=requirements):
+                jobs = contract.load_unique_yaml(ROOT / contract.QUALITY_WORKFLOW)["jobs"]
+                step = next(
+                    step for step in jobs[job]["steps"]
+                    if requirements in step.get("run", "")
+                )
+                step["run"] = "true\n" + "\n".join(
+                    "# " + line for line in step["run"].splitlines()
+                )
+                with self.assertRaisesRegex(AssertionError, "missing collection installs"):
+                    contract.check_quality_commands(jobs)
+
+    def test_molecule_must_execute_each_reviewed_matrix_scenario(self) -> None:
+        command = 'molecule --base-config .github/molecule.yml test -s "${MOLECULE_SCENARIO}"'
+        for replacement in ("# " + command, "echo " + command, "exit 0\n          " + command):
+            with self.subTest(replacement=replacement):
+                with self.assertRaisesRegex(AssertionError, "must test the matrix scenario"):
+                    self.check_mutated_quality_workflow(command, replacement)
+
+        jobs = contract.load_unique_yaml(ROOT / contract.QUALITY_WORKFLOW)["jobs"]
+        steps = jobs["molecule-systemd-sshd"]["steps"]
+        test_step = next(step for step in steps if command in step.get("run", ""))
+        test_step["env"]["MOLECULE_SCENARIO"] = "preflight"
+        with self.assertRaisesRegex(AssertionError, "must test the matrix scenario"):
+            contract.check_quality_commands(jobs)
+
     def test_self_hosted_runner_is_rejected(self) -> None:
         with self.assertRaisesRegex(AssertionError, "GitHub-hosted"):
             self.check_mutated_quality_workflow(

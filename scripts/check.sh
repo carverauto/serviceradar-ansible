@@ -35,7 +35,7 @@ else
 fi
 
 if command -v ansible-lint >/dev/null 2>&1; then
-  ansible-lint
+  ansible-lint ${GITHUB_ACTIONS:+--offline}
 else
   echo "SKIP: ansible-lint is not installed" >&2
 fi
@@ -55,7 +55,7 @@ else
 fi
 
 if command -v molecule >/dev/null 2>&1; then
-  molecule syntax -s windows_qga_static
+  molecule ${GITHUB_ACTIONS:+--base-config .github/molecule.yml} syntax -s windows_qga_static
 else
   echo "SKIP: molecule is not installed" >&2
 fi
