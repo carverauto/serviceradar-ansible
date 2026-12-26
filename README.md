@@ -335,7 +335,10 @@ a single canary in check mode. Check mode can use cached metadata. Inspect the
 operation, run the canary, verify service and cluster health, then proceed in
 small batches. Use separate operations for quorum peers and hypervisors.
 
-The play requires a comma-separated limit of literal inventory hosts. It runs
+The play requires a comma-separated limit of literal inventory hosts. Before
+launch, verify that every selected Proxmox guest and node has a resolved
+address. The play stops before gathering facts if any selected host belongs
+to `address_unresolved` or has `serviceradar_address_source: none`. It runs
 serially and stops on errors. Debian-family hosts use APT safe upgrade with
 new dependencies and no removals. Red Hat family hosts require DNF or DNF5
 and the matching Python bindings. Package scripts may restart services.

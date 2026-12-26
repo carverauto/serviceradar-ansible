@@ -15,6 +15,15 @@
           - ansible_limit.split(',') | sort == ansible_play_hosts_all | sort
         fail_msg: Supply an explicit comma-separated host limit without groups or patterns.
 
+    - name: Require resolved Proxmox addresses before starting the first batch
+      ansible.builtin.assert:
+        that:
+          - item not in groups.get('address_unresolved', [])
+          - hostvars[item].serviceradar_address_source | default('') != 'none'
+        fail_msg: "Unresolved Proxmox address for {{ item }}"
+      loop: "{{ ansible_play_hosts_all }}"
+      when: inventory_hostname == ansible_play_hosts_all[0]
+
     - name: Identify the platform and package manager
       ansible.builtin.setup:
         gather_subset: ['!all', 'min']
