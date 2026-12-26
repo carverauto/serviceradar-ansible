@@ -13,6 +13,11 @@ through a versioned custom credential definition under `awx/credential-types/`.
    check rather than silently accepting an unsupported combination. The AWX
    project dependency is pinned in `collections/requirements.yml`; project
    collection syncing must be enabled so AWX installs that exact version.
+   The project sync environment needs Git and HTTPS access to
+   `github.com/ansible-collections/community.proxmox.git`. It installs the
+   upstream 2.0.0 release by full commit ID without querying Ansible Galaxy.
+   When updating the pin, verify the upstream release commit and the installed
+   collection version, then update the repository validator in the same change.
 2. Create the custom credential type from
    `proxmox-api-token-ca/v1/inputs.json` and `injectors.json` without changing
    the fields or injectors. The AWX execution nodes must reach the Proxmox API

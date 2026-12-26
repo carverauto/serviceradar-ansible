@@ -1,4 +1,6 @@
 ---
 collections:
-  - name: community.proxmox
-    version: 2.0.0
+  # community.proxmox 2.0.0, pinned to the upstream release commit.
+  - name: https://github.com/ansible-collections/community.proxmox.git
+    type: git
+    version: 988661033eaba978379f1b47f5324200e262f974
