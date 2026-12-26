@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import subprocess
 
 import yaml
 
@@ -34,6 +35,12 @@ INTEGRATED_WRAPPERS = {
     "remote-access-integrated-absent-verify.yml": ("verify", "absent", "remove"),
     "remote-access-integrated-absent-commit.yml": ("commit", "absent", "remove"),
 }
+
+WINDOWS_EE_VERSION_GUARD = re.compile(
+    r"RUN\s+ansible-galaxy\s+collection\s+list\s+ansible\.windows\s*\|\s*"
+    r"grep\s+(?:-Eq|-qE|-E\s+-q|-q\s+-E)\s+"
+    r"(?:'(?P<single>[^']*)'|\"(?P<double>[^\"]*)\")"
+)
 
 WINDOWS_QGA_REQUIRED_FILES = {
     "install-qemu-guest-agent-windows.yml",
@@ -414,10 +421,37 @@ def check_windows_qga() -> None:
     if execution_environment.get("dependencies", {}).get("galaxy") != "requirements.yml":
         raise AssertionError("Windows AWX execution environment must install requirements.yml")
     final_steps = execution_environment.get("additional_build_steps", {}).get("append_final")
-    if not isinstance(final_steps, list) or (
-        "RUN ansible-galaxy collection list ansible.windows | "
-        "grep -Eq '^ansible\\.windows[[:space:]]+2\\.4\\.0$'"
-    ) not in final_steps:
+    guard_patterns = [
+        match.group("single") if match.group("single") is not None else match.group("double")
+        for step in (final_steps if isinstance(final_steps, list) else [])
+        if isinstance(step, str)
+        for match in [WINDOWS_EE_VERSION_GUARD.fullmatch(step.strip())]
+        if match
+    ]
+
+    def guard_accepts(pattern: str, listing: str) -> bool:
+        return subprocess.run(
+            ["grep", "-Eq", "--", pattern],
+            input=listing,
+            text=True,
+            capture_output=True,
+            check=False,
+        ).returncode == 0
+
+    if not any(
+        all(
+            guard_accepts(pattern, listing) == accepted
+            for listing, accepted in (
+                ("ansible.windows 2.4.0\n", True),
+                ("ansible.windows 2.4.1\n", False),
+                ("ansible.windows 2.4.0.post1\n", False),
+                ("ansible.windows 3.0.0\n", False),
+                ("community.windows 2.4.0\n", False),
+                ("", False),
+            )
+        )
+        for pattern in guard_patterns
+    ):
         raise AssertionError("Windows AWX execution environment needs the ansible.windows 2.4.0 check")
 
     scenario = (ROOT / "molecule/windows_qga_static/converge.yml").read_text(
