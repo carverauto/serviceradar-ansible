@@ -197,10 +197,9 @@ distinct through ServiceRadar's controller/inventory/host identity.
 Each guest's management address is chosen from data Proxmox holds, with no
 per-host input: the guest interface whose MAC equals that of the guest's
 primary configured NIC (`net0`), or the static address of an LXC container.
-A QEMU guest needs a working QEMU Guest Agent for this. Every host reports the
-decision in `serviceradar_address_source`, and a guest with no resolvable
-address has no `ansible_host` and lands in the `address_unresolved` group. See
-the [Proxmox inventory guide](docs/proxmox-dynamic-inventory.md).
+A QEMU guest needs a working QEMU Guest Agent for this. See the
+[Proxmox inventory guide](docs/proxmox-dynamic-inventory.md#what-the-inventory-reports)
+for how to identify unresolved guests and check node addresses.
 
 ## Agent installation content
 

@@ -28,9 +28,8 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - A controlled public-runner isolation workflow covering ambient credential and
   host-socket absence, private-network denial, anonymous public build egress,
   inner Docker, cross-job state removal, and abnormal lifecycle cleanup.
-- Host variables `serviceradar_address_source` and `serviceradar_primary_mac`
-  on every Proxmox inventory host, and an
-  `address_unresolved` group for guests with no resolvable management address.
+- [Proxmox inventory address reporting](docs/proxmox-dynamic-inventory.md#what-the-inventory-reports)
+  and an `address_unresolved` group for guests with no resolvable management address.
 - A fleet SSH-CA enrollment role and wrappers replicating a verified reference
   layout (locked privilege-free account, user-CA trust, opaque policy
   principals, proof-gated sshd reload) plus a controller-local known_hosts
